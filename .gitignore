@@ -1,0 +1,29 @@
+# Data (download or build locally; see README)
+flywire_data/
+data/
+!data/celegans/
+data/celegans/*
+!data/celegans/INSTRUCTIONS.md
+
+# Training runs, evaluation outputs, logs
+results/
+slurm_logs/
+wandb/
+*.pt
+*.pth
+*.ckpt
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+.venv/
+venv/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

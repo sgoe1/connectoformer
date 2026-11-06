@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "connectoformer"
+version = "1.0.0"
+description = "Connectoformer: predicting synaptic connectivity from neuron morphology in Drosophila"
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [
+    {name = "Sidharth Goel"},
+    {name = "Erdem Varol"},
+]
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.1",
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "scipy>=1.10",
+    "scikit-learn>=1.2",
+    "matplotlib>=3.7",
+    "tqdm>=4.65",
+    "pyarrow>=12.0",
+]
+
+[project.optional-dependencies]
+# Experiment tracking (training runs without it).
+wandb = ["wandb>=0.16"]
+# UMAP embedding plots at the end of training.
+viz = ["umap-learn>=0.5"]
+# Male CNS transfer: download the neuPrint dataset.
+malecns = ["neuprint-python>=0.4"]
+# C. elegans high-resolution EM ingest (eval/celegans/ingest.py only;
+# the Witvliet skeleton dataset needs no extras).
+celegans-em = ["cloud-volume", "intern", "kimimaro", "tinybrain"]
+dev = ["pytest>=7.0", "pyflakes>=3.0"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["connectoformer*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

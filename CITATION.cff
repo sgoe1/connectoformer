@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the paper below."
+title: "Connectoformer"
+type: software
+license: MIT
+version: "1.0.0"
+repository-code: "https://github.com/sgoe1/connectoformer"
+authors:
+  - family-names: Goel
+    given-names: Sidharth
+  - family-names: Varol
+    given-names: Erdem
+preferred-citation:
+  type: conference-paper
+  title: "Connectoformer: Predicting Synaptic Connectivity from Neuron Morphology"
+  authors:
+    - family-names: Goel
+      given-names: Sidharth
+    - family-names: Varol
+      given-names: Erdem
+  collection-title: "Advances in Neural Information Processing Systems (NeurIPS)"
+  year: 2026
