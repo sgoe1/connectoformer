@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connectoformer — Predicting Synaptic Connectivity from Neuron Morphology</title>
+  <meta name="description" content="Connectoformer predicts directed synaptic connectivity from 3D neuron morphology across the adult Drosophila connectome (NeurIPS 2026).">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+  <!-- Sticky Navigation -->
+  <nav class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top"><span class="brand-dot"></span>Connectoformer</a>
+      <div class="nav-links">
+        <a href="#overlap">Overlap</a>
+        <a href="#tokens">Branch Tokens</a>
+        <a href="#model">Model &amp; Localization</a>
+        <a href="#retrieval">3D Retrieval</a>
+        <a href="#results">Results</a>
+        <a href="#takeaways">What's Next</a>
+        <a href="#bibtex">BibTeX</a>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Hero Section -->
+  <header id="top" class="hero">
+    <div class="hero-header">
+      <div class="venue-pill">NeurIPS 2026 · Main Track · Sydney</div>
+      <h1 class="paper-title">Connectoformer: Predicting Synaptic Connectivity from Neuron Morphology</h1>
+      <div class="authors">Sidharth Goel &nbsp;·&nbsp; Erdem Varol</div>
+      <div class="affil">Department of Computer Science, New York University</div>
+      <p class="hook-line">
+        Overlapping arbors give neurons the chance to connect, not the choice of partner.
+        <em>Connectoformer</em> encodes 3D neuron skeletons as branch tokens to predict directed wiring across the whole <em>Drosophila</em> brain.
+      </p>
+      <div class="action-row">
+        <a class="btn btn-primary" href="assets/paper.pdf" target="_blank" rel="noopener">Paper (PDF)</a>
+        <a class="btn" href="assets/poster.pdf" target="_blank" rel="noopener">NeurIPS Poster</a>
+        <a class="btn" href="https://github.com/sgoe1/connectoformer" target="_blank" rel="noopener">Code (GitHub)</a>
+        <a class="btn" href="#bibtex">Cite</a>
+      </div>
+    </div>
+
+    <!-- Full-Bleed Interactive 3D Brain-to-Synapse Zoom -->
+    <div class="viewport-card hero-viewport">
+      <div id="hero-canvas-host" class="viewport-canvas-host"></div>
+      <div id="hero-loading" class="viewport-loading">
+        <div class="spinner"></div>
+        <span>Loading 3D FlyWire <em>Drosophila</em> brain…</span>
+      </div>
+
+      <div class="hud-top-left">
+        <div class="hud-pill" id="hero-beat">Loading 3D scene…</div>
+      </div>
+
+      <div class="hud-top-right">
+        <button class="hud-btn" id="hero-orbit">Free 3D Orbit</button>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="hud-bar">
+          <button class="hud-btn" id="hero-play">Pause</button>
+          <input class="hud-range" id="hero-scrub" type="range" min="0" max="1000" value="0" aria-label="Animation timeline">
+          <span class="mono" id="hero-time" style="min-width:44px;text-align:right;font-size:0.78rem;">0.0s</span>
+          <span style="display:inline-flex;align-items:center;gap:10px;font-size:0.76rem;color:#cbd5e1;margin-left:6px;">
+            <span style="display:inline-flex;align-items:center;gap:4px;"><span class="legend-dot" style="background:#38bdf8;"></span>T4d</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;"><span class="legend-dot" style="background:#fb923c;"></span>VS8</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;"><span class="legend-dot" style="background:#f43f5e;"></span>Synapses</span>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- TL;DR Strip -->
+    <div class="tldr-grid">
+      <div class="tldr-item">
+        <div class="tldr-label">Motivation</div>
+        <p>Spatial proximity creates contact opportunity, but neighboring arbors interweave heavily without connecting. How much partner information is encoded in morphology alone?</p>
+      </div>
+      <div class="tldr-item">
+        <div class="tldr-label">Approach</div>
+        <p>Decompose each SWC skeleton into BFS branch tokens + a 25-D shape summary, encode neurons independently with a shared Transformer, and score directed pairs (<em>a</em> → <em>b</em>) via whole-neuron and branch cross-attention.</p>
+      </div>
+      <div class="tldr-item">
+        <div class="tldr-label">Key Findings</div>
+        <p>Across <a href="https://flywire.ai/" target="_blank" rel="noopener">FlyWire</a> (138k neurons, 3.7M directed edges) and a second fly (male CNS, zero-shot), branch interactions outperform arbor overlap and matched MLPs on nearby and same-lineage candidates.</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- Section 1: Overlap is not enough (3D Crowd Explorer) -->
+    <section id="overlap" class="section">
+      <div class="section-kicker">01 · The Problem</div>
+      <h2 class="section-title">Overlap creates opportunity, not partner choice</h2>
+      <p class="section-lead">
+        Across 10 million directed pairs in FlyWire, connection probability rises with arbor overlap—yet among pairs within 30 µm with overlap &gt; 0.05, only <strong>2.4%</strong> actually connect. Rotate the 3D scene below and peel back overlapping neighbors around one held-out <strong>T4d</strong> neuron.
+      </p>
+
+      <div class="split-2">
+        <div class="viewport-card scene-viewport">
+          <div id="overlap-canvas-host" class="viewport-canvas-host"></div>
+          <div id="overlap-loading" class="viewport-loading">
+            <div class="spinner"></div>
+            <span>Loading 3D overlapping arbor crowd…</span>
+          </div>
+          <div class="hud-bottom">
+            <div class="hud-pill"><span class="legend-dot" style="background:#fef08a;"></span>T4d (source)</div>
+            <div class="hud-pill"><span class="legend-dot" style="background:#38bdf8;"></span>3 true partners</div>
+            <div class="hud-pill"><span class="legend-dot" style="background:#94a3b8;"></span>Overlapping non-partners</div>
+            <div class="hud-pill"><span class="legend-dot" style="background:#f43f5e;"></span>Synapses</div>
+          </div>
+          <div class="hud-top-right">
+            <button class="hud-btn" id="overlap-reset">Reset View</button>
+          </div>
+        </div>
+
+        <div class="panel-stack">
+          <div class="card">
+            <div class="control-group" style="margin-bottom:0.85rem;">
+              <label for="overlap-slider">
+                <span>Overlapping non-partners shown</span>
+                <span class="mono" id="overlap-count-label" style="color:#2563eb;font-size:0.78rem;">160</span>
+              </label>
+              <input id="overlap-slider" type="range" min="0" max="160" value="160">
+            </div>
+            <div class="pill-row">
+              <button class="pill-opt active" data-overlap-preset="160">Dense crowd (160 of 451)</button>
+              <button class="pill-opt" data-overlap-preset="50">Top 50 by overlap</button>
+              <button class="pill-opt" data-overlap-preset="10">Top 10</button>
+              <button class="pill-opt" data-overlap-preset="0">3 true partners only</button>
+            </div>
+            <p style="margin:0.75rem 0 0;font-size:0.86rem;color:#475569;">
+              One held-out T4d overlaps <strong>451</strong> held-out neurons in the same optic-lobe volume, yet connects to only <strong>3</strong>. This motivates our <strong>hard-negative</strong> evaluation: distinguishing true partners from a neuron's nearest non-partners.
+            </p>
+          </div>
+
+          <div class="card">
+            <div style="font-size:0.85rem;font-weight:700;margin-bottom:0.35rem;">Beyond Peters' Rule: True Rate at Equal Overlap</div>
+            <div id="peters-chart" class="chart-wrap"></div>
+            <p id="peters-hover-note" style="margin:0.45rem 0 0;font-size:0.8rem;color:#475569;min-height:2.4em;"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Interactive 3D Branch Tokenization -->
+    <section id="tokens" class="section">
+      <div class="section-kicker">02 · Representation</div>
+      <h2 class="section-title">Neurons as sequences of topology-aware branch tokens</h2>
+      <p class="section-lead">
+        Each soma-rooted SWC skeleton is split into non-branching segment runs ordered outward via breadth-first search (BFS), giving every branch an 18-D geometric/tree vector paired with a 25-D global shape summary (including 6 Sholl crossing counts). Scrub the BFS slider or click any branch in 3D to inspect its token features.
+      </p>
+
+      <div class="split-2">
+        <div class="viewport-card scene-viewport">
+          <div id="tok-canvas-host" class="viewport-canvas-host"></div>
+          <div id="tok-loading" class="viewport-loading">
+            <div class="spinner"></div>
+            <span>Building 3D BFS branch tree…</span>
+          </div>
+          <div class="hud-bottom">
+            <div class="hud-pill"><span class="legend-dot" style="background:#fef08a;"></span>Soma</div>
+            <div class="hud-pill"><span class="legend-dot" style="background:#ffffff;"></span>Selected token + 3D direction</div>
+          </div>
+          <div class="hud-top-right">
+            <button class="hud-btn" id="tok-sholl-toggle">Show 3D Sholl Spheres</button>
+            <button class="hud-btn" id="tok-reset">Reset View</button>
+          </div>
+        </div>
+
+        <div class="panel-stack">
+          <div class="card">
+            <div class="control-group" style="margin-bottom:0.75rem;">
+              <label for="tok-bfs-slider">
+                <span>BFS outward expansion</span>
+                <span class="mono" id="tok-bfs-label" style="color:#2563eb;font-size:0.8rem;">—</span>
+              </label>
+              <input id="tok-bfs-slider" type="range" min="1" max="116" value="116">
+            </div>
+            <div style="display:flex;gap:0.5rem;margin-bottom:0.85rem;">
+              <button class="pill-opt" id="tok-prev">← Prev token</button>
+              <button class="pill-opt" id="tok-next">Next token →</button>
+              <span style="font-size:0.78rem;color:#64748b;align-self:center;margin-left:auto;">or click any branch in 3D</span>
+            </div>
+            <div id="tok-feature-readout"></div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:0.84rem;font-weight:700;margin-bottom:0.45rem;">25-D Global Shape Summary · Sholl Crossings</div>
+            <div id="tok-sholl-bars"></div>
+            <p style="margin:0.5rem 0 0;font-size:0.8rem;color:#64748b;">
+              Toggle <strong>Show 3D Sholl Spheres</strong> in the viewport to visualize the six concentric shells around the soma.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Architecture + 3D Branch Localization -->
+    <section id="model" class="section">
+      <div class="section-kicker">03 · Model &amp; Branch-Level Interaction</div>
+      <h2 class="section-title">Connectoformer: whole-neuron + branch cross-attention</h2>
+      <p class="section-lead">
+        A shared bidirectional Transformer encodes each neuron independently. Hover or click any stage below to inspect the architecture, then explore real held-out pairs in 3D to see how the branch similarity matrix responds when conditioned on a true partner versus a swapped non-partner.
+      </p>
+
+      <!-- Interactive Architecture SVG -->
+      <div class="arch-card">
+        <div class="chart-wrap">
+          <svg viewBox="0 0 1040 315" role="img" aria-label="Connectoformer interactive architecture diagram">
+            <rect x="6" y="6" width="1028" height="303" rx="14" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+
+            <!-- Real FlyWire Neuron a (T4d) & Neuron b (VS8) Inputs -->
+            <defs>
+              <clipPath id="clip-neuron-a"><circle cx="86" cy="84" r="40"/></clipPath>
+              <clipPath id="clip-neuron-b"><circle cx="86" cy="224" r="40"/></clipPath>
+            </defs>
+            <g>
+              <text x="86" y="33" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1e3a8a">Neuron a (pre)</text>
+              <circle cx="86" cy="84" r="42" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+              <g clip-path="url(#clip-neuron-a)">
+                <path d="M52.0 91.5L54.4 91.9L56.7 92.4L59.4 92.7M53.3 103.9L55.4 104.6L57.6 104.7L60.2 104.2M59.4 92.7L59.8 95.0L58.8 96.5M59.4 92.7L61.7 92.2L65.3 91.9M60.2 104.2L59.3 102.0L58.1 99.8L57.0 97.8L57.8 95.7L58.7 93.4L59.1 91.2L59.8 89.0L61.0 87.2L62.8 85.7L64.8 84.5L66.5 82.8L67.1 80.1L67.5 77.8L67.9 75.4L69.4 73.7L71.5 73.0L73.3 71.1L74.8 69.3L76.4 67.5L78.5 66.5L81.1 66.3L83.5 65.8L85.8 65.3L88.0 64.4L90.1 63.5L92.2 62.6L94.7 62.3L97.1 62.0L99.3 62.0L101.6 61.9L104.0 61.6L106.1 61.1L108.5 61.3L109.5 61.5M60.2 104.2L62.4 104.8M62.4 104.8L63.8 102.9L65.2 100.8L64.9 98.3L65.4 96.1L65.6 93.6L65.3 91.9M62.4 104.8L62.5 107.6L63.7 109.8L64.2 110.1M63.2 113.5L64.2 110.1M64.2 110.1L66.3 108.3L67.5 108.1M65.3 91.9L66.4 91.2M67.5 108.1L68.3 106.7M82.6 82.2L81.3 80.4L79.7 78.8L78.5 77.0L76.7 75.5L74.6 74.4L72.2 73.6L69.6 74.0L67.7 75.0L65.3 76.9L63.2 78.1L61.5 79.9L58.8 81.1L58.2 83.6L59.1 85.7L60.2 88.1L61.0 90.3L61.9 92.6L63.1 94.7L65.1 96.0L67.0 97.4L64.5 97.6L62.9 96.0L60.5 95.7L58.2 95.2L57.5 92.9L56.7 90.9L54.6 90.3L53.8 88.0L52.8 86.0L53.7 83.6L55.0 81.6L56.2 79.5L57.7 77.6L56.6 75.6L57.4 73.6L59.1 72.0L60.8 70.1L62.5 68.7L64.8 67.6L67.2 66.7L69.3 65.6L71.3 64.5L73.5 63.7L76.0 63.0L78.2 62.0L80.4 61.2L82.7 60.3L84.9 59.6L87.2 59.0L89.9 58.6L92.2 57.9L94.5 57.3L96.9 56.4L99.0 55.1L101.4 54.6L103.9 54.8L106.2 54.7L108.5 55.2L110.7 56.3L113.0 55.8L115.2 55.5L112.6 55.1L110.5 54.7L108.3 55.3L106.6 56.8L104.8 58.8M93.8 66.6L96.2 67.3L96.9 67.3M95.0 63.7L97.1 65.6L96.9 67.3M95.5 56.7L95.9 58.4M95.9 58.4L96.7 59.7M95.4 60.1L96.7 59.7M96.9 67.3L98.9 68.2L100.7 70.1L101.2 70.3M96.7 59.7L98.8 61.1L99.9 63.8L101.4 65.5L101.2 68.2M98.5 71.7L98.8 73.9L100.6 75.3L102.8 76.8L103.6 78.8L105.7 80.2L108.4 81.1M98.2 69.6L100.3 71.0L101.0 71.6M98.9 68.0L101.2 68.2M99.5 68.7L101.1 68.5M101.2 70.3L102.7 70.8M101.0 71.6L103.0 71.6M102.8 68.5L101.5 69.2M101.5 69.2L102.7 70.8M101.8 73.1L103.6 71.4M102.5 58.8L103.6 60.8L104.1 62.9L105.2 64.9L105.4 66.6M103.6 71.4L105.3 69.4L105.4 68.5M103.6 71.4L105.1 73.5L106.7 75.9L107.2 76.5M103.1 66.7L105.4 68.5M104.2 58.7L103.5 60.9L102.4 63.1L102.4 65.5L103.6 67.5L104.4 69.6L105.4 69.2M104.0 60.9L104.7 63.0L106.4 65.0L106.6 67.2L105.4 68.5M104.8 58.8L106.9 59.8L109.2 60.2L111.5 60.2L113.9 59.6L116.2 59.5L118.2 58.5L116.6 59.9L114.2 60.5L111.8 61.0L109.5 61.5M104.8 58.8L103.2 60.3L102.1 62.6L102.6 64.8L104.8 66.4L106.9 67.3L107.1 69.5L107.8 72.1L108.8 74.0L109.3 73.8M105.4 66.6L105.4 69.2M105.9 69.9L106.9 67.8M107.2 76.5L108.1 78.5L109.0 80.3M107.2 76.5L108.9 74.9L109.7 75.3M109.6 69.7L107.5 70.9M109.6 69.7L111.5 68.3L112.9 68.3M109.6 69.7L108.3 69.4M107.5 70.9L109.3 73.8M107.0 87.1L109.9 87.3M108.0 83.1L108.4 81.1M109.0 81.3L111.2 81.9M109.0 81.3L109.1 83.6L109.6 84.9M109.0 80.3L110.2 80.8M109.3 80.3L111.4 79.3L112.0 79.0M109.6 84.9L109.9 87.1L109.9 87.3M109.6 84.9L111.8 86.0L111.7 86.3M109.3 73.8L109.7 75.3M111.1 75.9L109.7 75.3M111.1 75.9L112.8 74.1L113.2 74.0M111.1 75.9L110.8 78.1L110.9 78.5M110.2 76.3L110.8 75.3M109.9 81.4L110.6 79.0L110.9 78.5M109.9 81.4L112.0 82.4L113.2 84.4L113.8 84.9M109.9 81.4L109.8 83.8L111.6 85.4L113.4 86.4M109.9 81.4L112.1 80.1L113.3 80.0M109.9 87.3L111.0 88.5M109.7 87.9L111.0 88.5M109.6 87.9L112.0 87.1L113.9 86.9M111.2 81.9L112.7 83.5L114.0 85.5L115.0 85.6M110.5 77.9L112.0 79.0M110.9 78.5L112.3 77.4M111.0 88.5L112.0 89.3M111.6 74.4L110.8 75.3M110.8 75.3L112.2 77.1L112.4 77.2M110.6 87.8L112.1 89.4M112.2 82.0L114.5 81.3L116.6 80.4L118.9 81.1M111.3 70.0L112.9 68.3M112.9 68.3L115.4 68.3L115.9 68.5M113.4 86.4L115.1 86.6M113.8 84.9L115.8 84.8M115.0 85.6L114.5 84.2M115.8 84.8L118.0 84.2L120.0 85.2M115.8 84.8L118.0 85.0L118.1 85.2M118.9 81.1L119.0 79.2" fill="none" stroke="#1d4ed8" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>
+              <text x="86" y="141" text-anchor="middle" font-size="10.8" fill="#64748b">≤ 2048 × 18-D</text>
+
+              <text x="86" y="173" text-anchor="middle" font-size="13.5" font-weight="700" fill="#9a3412">Neuron b (post)</text>
+              <circle cx="86" cy="224" r="42" fill="#ffffff" stroke="#ea580c" stroke-width="2"/>
+              <g clip-path="url(#clip-neuron-b)">
+                <path d="M52.5 221.0L53.2 220.0M53.2 220.0L55.4 220.1M55.4 220.1L57.9 220.5M56.1 222.8L57.5 222.1M57.5 222.1L57.9 220.5M57.9 220.5L59.8 220.4M59.8 220.4L59.2 222.7M60.4 220.6L63.7 220.5L66.6 220.8L68.6 220.8M69.5 220.8L71.2 221.1M71.2 221.1L74.0 222.1L77.0 221.6L79.7 220.7L83.1 220.6L86.2 221.0L89.1 220.3L91.5 218.3L92.0 218.4M82.3 252.1L83.5 249.2L83.9 249.2M83.9 249.2L85.6 251.6L85.6 251.7M84.6 248.7L85.3 246.5M85.5 244.6L86.0 243.5M85.9 244.9L87.4 244.4M86.0 243.5L87.3 243.8M86.2 240.3L87.6 239.5M86.4 242.4L87.4 243.3M86.9 236.6L87.2 235.1M86.8 237.5L86.8 239.0M86.8 239.0L88.1 239.7M87.2 235.1L87.6 233.8M87.1 239.3L88.8 238.8M87.7 235.2L88.9 235.3M87.6 233.8L89.3 234.3M87.9 233.5L88.4 232.2M87.8 237.9L88.8 238.8M88.4 232.2L90.3 232.3M88.7 231.4L89.0 230.2M88.9 233.3L90.2 234.0M89.0 230.2L90.2 230.4M89.5 229.5L90.4 226.7L90.9 225.9M89.5 229.5L90.9 229.7M90.3 232.3L91.5 233.2M90.9 229.7L91.9 230.7M91.4 223.8L91.1 225.7M91.4 223.8L92.6 224.0M91.1 225.7L92.4 225.4M91.4 238.4L92.6 240.1M91.5 238.1L92.8 238.5M91.6 223.1L92.4 221.4M92.0 218.4L90.1 216.2L93.0 216.6L95.1 220.1M92.0 218.4L92.2 220.9M92.0 218.4L93.8 216.0L94.6 215.2M91.7 237.3L93.3 237.5M92.4 221.4L93.8 221.3M92.0 228.0L92.3 226.7M92.4 225.4L93.7 225.4M93.6 227.5L95.0 227.6M95.1 220.1L96.1 221.4M95.0 227.6L97.7 227.2M94.6 215.2L95.5 216.1M95.1 222.0L96.6 221.7M95.8 212.9L97.4 212.4M95.9 217.3L96.4 218.8M96.1 212.8L97.2 213.5M96.2 212.5L97.4 210.8M96.6 221.7L96.9 223.2M97.4 221.4L97.6 223.2M97.4 210.8L98.4 209.7M97.9 214.6L100.0 216.7M98.4 209.7L99.4 208.5M99.4 208.5L100.3 209.3M99.5 205.0L100.7 205.6M99.9 207.2L101.0 207.8M100.3 217.9L100.0 216.7M99.8 210.4L101.1 210.0M100.0 202.8L101.2 200.2L101.3 199.9M99.9 204.9L100.9 205.6M100.6 217.9L101.6 217.0M100.8 218.7L100.9 220.1M100.8 218.7L102.2 218.6M101.1 210.0L102.9 212.5L103.3 213.1M101.7 199.9L103.2 199.9M101.7 208.3L102.9 208.6M102.3 204.5L102.0 203.2M102.0 204.9L102.9 205.9M102.2 198.0L103.3 199.0M102.7 203.1L104.4 203.8M102.7 203.2L103.3 200.1L103.2 200.0M102.7 203.2L103.9 203.9M102.6 204.1L104.4 203.8M104.1 202.0L105.4 201.6M104.9 204.9L106.8 206.2M105.4 201.6L106.4 199.6M105.3 203.7L105.5 202.0M105.3 203.7L107.1 204.4M105.3 196.1L106.3 197.2M107.1 204.4L108.7 204.7M107.3 207.8L107.5 209.4M107.3 197.7L108.7 200.0M107.3 197.7L110.1 198.8L110.7 199.1M108.2 206.9L109.5 209.5L109.5 209.5M108.3 201.6L108.7 200.0M108.7 197.0L110.6 197.0M108.9 203.7L109.5 202.3M108.7 204.7L110.2 205.3M110.5 195.6L111.8 196.3M110.6 197.0L111.8 196.3M110.8 199.2L112.0 199.5M110.9 207.3L111.3 206.1M111.9 198.0L114.5 198.1M112.2 206.3L112.4 207.9M112.2 206.3L113.8 206.6M113.8 206.6L116.2 208.0M114.1 200.2L115.5 200.5M114.5 208.8L116.5 208.9M115.5 198.6L116.8 198.8M115.5 202.9L116.2 204.2M116.5 208.9L117.5 210.4M116.7 200.7L116.8 198.8M117.1 212.7L118.2 212.3M117.7 210.5L118.9 209.1M117.8 210.8L119.1 210.6M118.4 212.4L118.6 214.1M118.5 199.9L119.4 201.3M119.4 201.3L119.8 202.5" fill="none" stroke="#ea580c" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>
+              <text x="86" y="281" text-anchor="middle" font-size="10.8" fill="#64748b">≤ 2048 × 18-D</text>
+
+              <line x1="130" y1="84" x2="196" y2="130" stroke="#475569" stroke-width="2"/>
+              <line x1="130" y1="224" x2="196" y2="178" stroke="#475569" stroke-width="2"/>
+            </g>
+
+            <!-- Shared Encoder -->
+            <g class="arch-stage" data-stage="encoder">
+              <rect x="206" y="74" width="184" height="156" rx="12" fill="#dbeafe" stroke="#93c5fd" stroke-width="1.2"/>
+              <rect x="198" y="80" width="184" height="156" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+              <text x="290" y="132" text-anchor="middle" font-size="15.5" font-weight="700" fill="#1e3a8a">Shared Bidirectional</text>
+              <text x="290" y="153" text-anchor="middle" font-size="15.5" font-weight="700" fill="#1e3a8a">Transformer</text>
+              <text x="290" y="182" text-anchor="middle" font-size="12.5" fill="#475569">6 layers · 4 heads · d = 128</text>
+              <text x="290" y="206" text-anchor="middle" font-size="11" font-style="italic" fill="#64748b">encodes a, b independently</text>
+            </g>
+
+            <!-- Connectors from encoder -->
+            <line x1="390" y1="126" x2="438" y2="78" stroke="#334155" stroke-width="2"/>
+            <line x1="390" y1="184" x2="438" y2="178" stroke="#334155" stroke-width="2"/>
+
+            <!-- Pooled Path -->
+            <g class="arch-stage" data-stage="pooled">
+              <rect x="440" y="36" width="176" height="72" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+              <text x="528" y="66" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0f172a">4-Slot Attn Pool</text>
+              <text x="528" y="86" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1d4ed8">+ 25-D Summary</text>
+              <line x1="616" y1="72" x2="646" y2="72" stroke="#334155" stroke-width="2"/>
+              <rect x="648" y="42" width="118" height="60" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+              <text x="707" y="68" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0f172a">Pooled</text>
+              <text x="707" y="86" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0f172a">Scorer</text>
+            </g>
+
+            <!-- Cross-Attention Path -->
+            <g class="arch-stage" data-stage="cross">
+              <rect x="440" y="140" width="176" height="74" rx="10" fill="#ffffff" stroke="#d97706" stroke-width="1.8"/>
+              <text x="528" y="172" text-anchor="middle" font-size="14.5" font-weight="700" fill="#0f172a">Cross-Attention</text>
+              <text x="528" y="194" text-anchor="middle" font-size="12" fill="#64748b">K ≤ 256 tokens / neuron</text>
+              <line x1="616" y1="177" x2="656" y2="177" stroke="#334155" stroke-width="2"/>
+              <!-- Mini 4x4 heatmap -->
+              <text x="707" y="132" text-anchor="middle" font-size="12.5" font-weight="700" fill="#92400e">Branch Similarity</text>
+              <rect x="665" y="140" width="84" height="76" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/>
+              <rect x="666" y="141" width="20" height="18" fill="#fde68a"/><rect x="686" y="141" width="21" height="18" fill="#fcd34d"/>
+              <rect x="707" y="141" width="21" height="18" fill="#f59e0b"/><rect x="728" y="141" width="20" height="18" fill="#fef3c7"/>
+              <rect x="666" y="159" width="20" height="19" fill="#fef3c7"/><rect x="686" y="159" width="21" height="19" fill="#b45309"/>
+              <rect x="707" y="159" width="21" height="19" fill="#d97706"/><rect x="728" y="159" width="20" height="19" fill="#fde68a"/>
+              <rect x="666" y="178" width="20" height="19" fill="#fde68a"/><rect x="686" y="178" width="21" height="19" fill="#f59e0b"/>
+              <rect x="707" y="178" width="21" height="19" fill="#fef3c7"/><rect x="728" y="178" width="20" height="19" fill="#fcd34d"/>
+              <rect x="666" y="197" width="20" height="18" fill="#fef3c7"/><rect x="686" y="197" width="21" height="18" fill="#fde68a"/>
+              <rect x="707" y="197" width="21" height="18" fill="#d97706"/><rect x="728" y="197" width="20" height="18" fill="#fde68a"/>
+            </g>
+
+            <!-- Arrows to Hybrid Score -->
+            <path d="M 766 72 Q 802 72 824 94" fill="none" stroke="#2563eb" stroke-width="2.2"/>
+            <text x="795" y="66" text-anchor="middle" font-size="12" font-weight="700" fill="#2563eb">s_pool</text>
+            <path d="M 749 175 Q 795 162 824 134" fill="none" stroke="#b45309" stroke-width="2.2"/>
+            <text x="796" y="176" text-anchor="middle" font-size="12" font-weight="700" fill="#b45309">s_cross</text>
+
+            <!-- Primary Task: Hybrid Score -->
+            <g class="arch-stage" data-stage="hybrid">
+              <text x="920" y="54" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f766e">PRIMARY TASK</text>
+              <rect x="826" y="64" width="188" height="96" rx="12" fill="#ecfdf5" stroke="#0d9488" stroke-width="2.4"/>
+              <text x="920" y="98" text-anchor="middle" font-size="15.5" font-weight="700" fill="#115e59">Hybrid Score</text>
+              <text x="920" y="122" text-anchor="middle" font-size="14" font-weight="600" fill="#0f766e">p(a → b)</text>
+              <text x="920" y="146" text-anchor="middle" font-size="11.5" fill="#115e59">α·s_pool + (1−α)·s_cross</text>
+            </g>
+
+            <!-- Auxiliary Task: Synapse Localization -->
+            <line x1="707" y1="216" x2="707" y2="236" stroke="#c2410c" stroke-width="2" stroke-dasharray="4,3"/>
+            <g class="arch-stage" data-stage="aux">
+              <rect x="440" y="238" width="574" height="58" rx="10" fill="#fff7ed" stroke="#c2410c" stroke-width="1.6" stroke-dasharray="6,4"/>
+              <text x="460" y="260" font-size="11" font-weight="700" fill="#c2410c">AUXILIARY TASK</text>
+              <text x="460" y="282" font-size="13.5" font-weight="700" fill="#0f172a">Synapse Localization</text>
+              <text x="626" y="282" font-size="12" fill="#475569">Identifies branches likely to carry the pair's synapses</text>
+            </g>
+          </svg>
+        </div>
+        <div id="arch-info-bar" class="arch-info-bar"></div>
+      </div>
+
+      <!-- Real 3D Held-Out Pair Localization Explorer -->
+      <div id="loc-pair-tabs" class="tabs"></div>
+      <div class="split-2">
+        <div class="viewport-card scene-viewport">
+          <div id="loc-canvas-host" class="viewport-canvas-host"></div>
+          <div id="loc-loading" class="viewport-loading">
+            <div class="spinner"></div>
+            <span>Loading real held-out pair branch scores…</span>
+          </div>
+          <div class="hud-bottom">
+            <div class="hud-pill"><span class="legend-dot" style="background:#facc15;"></span>Top-10 predicted branches</div>
+            <div class="hud-pill"><span class="legend-dot" style="background:#f43f5e;"></span>Ground-truth synapses</div>
+            <div class="hud-pill"><span class="legend-dot" style="background:#38bdf8;"></span>Conditioned partner</div>
+          </div>
+          <div class="hud-top-right">
+            <button class="hud-btn" id="loc-reset">Reset View</button>
+          </div>
+        </div>
+
+        <div class="panel-stack">
+          <div class="card">
+            <div style="font-size:0.84rem;font-weight:700;margin-bottom:0.55rem;">Partner Conditioning Control</div>
+            <div class="pill-row" style="margin-bottom:0.8rem;">
+              <button class="pill-opt active" id="loc-cond-true">Conditioned on True Partner</button>
+              <button class="pill-opt" id="loc-cond-swap">Swapped Non-Partner</button>
+            </div>
+            <div style="font-size:0.84rem;font-weight:700;margin-bottom:0.5rem;">3D Layers</div>
+            <div class="pill-row">
+              <button class="pill-opt active" id="loc-syn-toggle">Ground-truth Synapses</button>
+              <button class="pill-opt active" id="loc-post-toggle">Partner Arbor</button>
+            </div>
+          </div>
+
+          <div class="card" id="loc-summary"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: 3D Candidate Ranking Gallery (Paper Fig. 4) -->
+    <section id="retrieval" class="section">
+      <div class="section-kicker">04 · Partner Retrieval in 3D</div>
+      <h2 class="section-title">Ranking all 33,233 held-out candidates—wins &amp; failure modes</h2>
+      <p class="section-lead">
+        Interactive 3D view of Paper Fig. 4 (Connectoformer + summary + learned overlap). Explore two strong wins over arbor overlap (<strong>T4d</strong>, <strong>Tm5f</strong>) and two honest failure modes (<strong>Mi9</strong>, <strong>Tm4</strong>) where the model favors wide-field neurons. <strong>Click any candidate row</strong> to isolate it in 3D.
+      </p>
+
+      <div id="ret-tabs" class="tabs"></div>
+
+      <div class="split-2">
+        <div class="viewport-card scene-viewport tall">
+          <div id="ret-canvas-host" class="viewport-canvas-host"></div>
+          <div id="ret-loading" class="viewport-loading">
+            <div class="spinner"></div>
+            <span>Loading 3D candidate ranking gallery…</span>
+          </div>
+          <div class="hud-bottom">
+            <div class="hud-pill"><span class="legend-dot" style="background:#fef08a;"></span>Source</div>
+            <div class="hud-pill"><span class="legend-dot" style="background:#38bdf8;"></span>True partners</div>
+            <div class="hud-pill"><span class="legend-dot" style="background:#f97316;"></span>Top non-partners</div>
+            <div class="hud-pill"><span class="legend-dot" style="background:#f43f5e;"></span>Synapses</div>
+          </div>
+          <div class="hud-top-right">
+            <button class="hud-btn" id="ret-show-all" style="display:none;">Show All</button>
+            <button class="hud-btn" id="ret-reset">Reset View</button>
+          </div>
+        </div>
+
+        <div class="panel-stack">
+          <div class="card" id="ret-headline"></div>
+          <div class="card" style="padding:0.9rem 1rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem;">
+              <span style="font-size:0.84rem;font-weight:700;">Model's Top-10 Ranked Candidates</span>
+              <span style="font-size:0.76rem;color:#64748b;">Click a row to isolate in 3D</span>
+            </div>
+            <table class="cand-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Cell Type</th>
+                  <th style="text-align:right;">Overlap Rank</th>
+                  <th style="text-align:right;">Soma Dist</th>
+                </tr>
+              </thead>
+              <tbody id="ret-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Interactive Results, Whole-Brain Gain Map & 20k UMAP -->
+    <section id="results" class="section">
+      <div class="section-kicker">05 · Quantitative Results &amp; Learned Representations</div>
+      <h2 class="section-title">Benchmarks, whole-brain gains, and emergent cell identity</h2>
+      <p class="section-lead">
+        Switch between held-out benchmark regimes, inspect where branch structure beats the matched MLP across the whole brain, and explore the 20,000-neuron held-out UMAP with live 3D neuron previews.
+      </p>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-res-tab="benchmarks">Benchmark Explorer</button>
+        <button class="tab-btn" data-res-tab="regimes">Spatial Regime Map</button>
+        <button class="tab-btn" data-res-tab="spatial">Whole-Brain Gain Map</button>
+        <button class="tab-btn" data-res-tab="umap">20k Held-Out UMAP + 3D</button>
+      </div>
+
+      <!-- Tab 1: Benchmarks & Screening Recall@K -->
+      <div id="res-panel-benchmarks" class="card">
+        <div class="pill-row" style="margin-bottom:1rem;">
+          <button class="pill-opt active" data-bench-regime="morph_only">Morphology only (no overlap)</button>
+          <button class="pill-opt" data-bench-regime="fixed_prior">+ Fixed arbor prior</button>
+          <button class="pill-opt" data-bench-regime="group_transfer">Group-disjoint (Lineage &amp; Shape)</button>
+          <button class="pill-opt" data-bench-regime="recall_at_k">Screening Recall@K</button>
+        </div>
+        <div id="bench-chart" class="chart-wrap"></div>
+        <p id="bench-note" style="margin:0.85rem 0 0;font-size:0.88rem;color:#475569;"></p>
+      </div>
+
+      <!-- Tab 2: Interactive 2D Spatial Regime Hexbin Explorer -->
+      <div id="res-panel-regimes" class="card" style="display:none;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+          <div class="pill-row" id="regime-model-pills">
+            <button class="pill-opt active" data-regime-model="cf">Connectoformer (+ overlap)</button>
+            <button class="pill-opt" data-regime-model="cf_morph">Connectoformer (morph only)</button>
+            <button class="pill-opt" data-regime-model="overlap">Arbor overlap</button>
+            <button class="pill-opt" data-regime-model="dist">Soma distance</button>
+            <button class="pill-opt" data-regime-model="degree">Oracle degree*</button>
+          </div>
+          <div style="font-size:0.8rem;color:#64748b;">Per-panel 1st–99th pct scale · Hover any hexagon to compare</div>
+        </div>
+        <div class="regime-wrap">
+          <div class="regime-maps-grid">
+            <div class="regime-canvas-card">
+              <div class="regime-map-hdr">
+                <span style="font-weight:700;color:#0f172a;">Observed rate (FlyWire)</span>
+                <span class="mono" id="regime-scale-obs" style="font-size:0.74rem;color:#64748b;">0% – 20%</span>
+              </div>
+              <canvas id="regime-canvas-obs" style="width:100%;height:auto;display:block;cursor:crosshair;"></canvas>
+            </div>
+            <div class="regime-canvas-card regime-canvas-accent" id="regime-right-card">
+              <div class="regime-map-hdr">
+                <span id="regime-right-title" style="font-weight:700;color:#1d4ed8;">Connectoformer (+ overlap)</span>
+                <span class="mono" id="regime-scale-model" style="font-size:0.74rem;color:#64748b;">0% – 4%</span>
+              </div>
+              <canvas id="regime-canvas-model" style="width:100%;height:auto;display:block;cursor:crosshair;"></canvas>
+            </div>
+          </div>
+          <div class="card" id="regime-hover-info" style="background:#f8fafc;"></div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Spatial Gain Map -->
+      <div id="res-panel-spatial" class="card" style="display:none;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+          <div class="pill-row">
+            <button class="pill-opt active" data-spatial-role="source">Outgoing (source soma)</button>
+            <button class="pill-opt" data-spatial-role="target">Incoming (target soma)</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;font-size:0.78rem;color:#475569;">
+            <span>−0.10 (MLP)</span>
+            <span style="width:110px;height:10px;border-radius:99px;background:linear-gradient(90deg,#c2410c,#f8f5ef,#0f766e);display:inline-block;"></span>
+            <span>+0.10 (Connectoformer)</span>
+            <span style="margin-left:8px;display:inline-flex;align-items:center;gap:4px;"><span style="width:10px;height:10px;background:#cbd5e1;display:inline-block;border-radius:2px;"></span>Low support</span>
+          </div>
+        </div>
+        <div class="spatial-wrap">
+          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:0.75rem;display:flex;justify-content:center;">
+            <canvas id="spatial-canvas" style="max-width:100%;height:auto;cursor:crosshair;"></canvas>
+          </div>
+          <div class="card" id="spatial-hover-info" style="background:#f8fafc;"></div>
+        </div>
+      </div>
+
+      <!-- Tab 4: 20k UMAP + 3D Morphology Preview -->
+      <div id="res-panel-umap" class="card" style="display:none;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.7rem;">
+          <div class="pill-row" id="umap-mode-pills">
+            <button class="pill-opt active" data-umap-mode="superclass">By super-class</button>
+            <button class="pill-opt" data-umap-mode="celltypes">Fine-grained cell types</button>
+          </div>
+          <div style="font-size:0.82rem;color:#475569;">
+            10-NN agreement without labels: <strong>41%</strong> cell type (chance 1%) · <strong>31%</strong> hemilineage (chance 1%)
+          </div>
+        </div>
+        <div id="umap-class-pills" class="pill-row" style="margin-bottom:0.9rem;"></div>
+        <div class="umap-wrap">
+          <div class="umap-canvas-box">
+            <canvas id="umap-canvas" style="width:100%;height:100%;display:block;"></canvas>
+            <div id="umap-tooltip" class="umap-tooltip"></div>
+            <div class="hud-bottom" style="pointer-events:none;">
+              <div class="hud-pill" style="font-size:0.76rem;">Click any white landmark dot to inspect its 3D morphology →</div>
+            </div>
+          </div>
+          <div class="viewport-card" style="min-height:440px;">
+            <div id="umap-3d-host" class="viewport-canvas-host"></div>
+            <div id="umap-3d-loading" class="viewport-loading">
+              <div class="spinner"></div>
+              <span>Loading 3D neuron preview…</span>
+            </div>
+            <div class="hud-top-left">
+              <div class="hud-pill" id="umap-3d-label">Representative 3D neuron</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: Scope, What's Next & BibTeX -->
+    <section id="takeaways" class="section">
+      <div class="section-kicker">06 · Takeaways &amp; Future Directions</div>
+      <h2 class="section-title">What neuron shape captures—and what's next</h2>
+      <div class="limits-grid">
+        <div class="card">
+          <div style="font-weight:700;color:#0f766e;margin-bottom:0.25rem;">Where Morphology + Branches Succeed</div>
+          <ul class="limits-list">
+            <li><strong>Partner selection beyond proximity &amp; lineage:</strong> Consistently outperforms arbor overlap and matched summary MLPs on held-out neurons and among same-lineage neighbors sharing the same local volume.</li>
+            <li><strong>Cross-individual transfer:</strong> Frozen FlyWire models transfer zero-shot to the adult male <em>Drosophila</em> CNS without retraining.</li>
+            <li><strong>Emergent identity &amp; coarse localization:</strong> Unsupervised embeddings self-organize into fine-grained cell-type and hemilineage islands, and partner-conditioned branch scores highlight presynaptic contact zones well above chance.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <div style="font-weight:700;color:#2563eb;margin-bottom:0.25rem;">What's Next</div>
+          <ul class="limits-list">
+            <li><strong>Multiple species &amp; richer connectomes:</strong> Scaling morphology-based wiring prediction beyond <em>Drosophila</em> to bridge multiple species, brain regions, and emerging whole-animal connectomes.</li>
+            <li><strong>Sharper synaptic localization:</strong> Moving from coarse presynaptic branch scoring toward fine-grained contact-level and postsynaptic synapse localization.</li>
+            <li><strong>Biological interpretability:</strong> Probing learned branch representations and cross-attention patterns to uncover the morphological motifs and developmental cues driving partner specificity.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="bibtex" class="section">
+      <div class="section-kicker">Citation</div>
+      <h2 class="section-title">BibTeX</h2>
+      <div class="bibtex-box">
+        <button class="copy-btn" id="copy-bib">Copy BibTeX</button>
+        <pre id="bib-text">@inproceedings{goel2026connectoformer,
+  title     = {Connectoformer: Predicting Synaptic Connectivity from Neuron Morphology},
+  author    = {Goel, Sidharth and Varol, Erdem},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2026}
+}</pre>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="site-footer">
+    Supported by NIH grant R00MH128772 and Google Cloud Platform. We thank NYU IT High Performance Computing.<br>
+    Built from FlyWire v783 skeletons and Connectoformer v1 evaluation outputs · <a href="https://github.com/sgoe1/connectoformer">github.com/sgoe1/connectoformer</a>
+  </footer>
+
+  <!-- Lazy-boot each 3D section with true dynamic import() so hero boots immediately -->
+  <script type="module">
+    import { initHeroBrain } from './js/hero-brain.js?v=4';
+
+    // Boot hero immediately
+    initHeroBrain().catch(console.error);
+
+    // Lazy-boot lower 3D sections via dynamic import() as the user scrolls near them
+    function lazyBoot(sectionId, loader) {
+      const el = document.getElementById(sectionId);
+      if (!el) return;
+      let booted = false;
+      const io = new IntersectionObserver((entries) => {
+        if (!booted && entries.some(e => e.isIntersecting)) {
+          booted = true;
+          io.disconnect();
+          loader().catch(console.error);
+        }
+      }, { rootMargin: '550px 0px' });
+      io.observe(el);
+    }
+
+    lazyBoot('overlap', () => import('./js/overlap-crowd.js?v=2').then(m => m.initOverlapCrowd()));
+    lazyBoot('tokens', () => import('./js/tokenization-3d.js?v=2').then(m => m.initTokenization3D()));
+    lazyBoot('model', () => import('./js/localization-3d.js?v=3').then(m => m.initLocalization3D()));
+    lazyBoot('retrieval', () => import('./js/retrieval-3d.js?v=2').then(m => m.initRetrieval3D()));
+    lazyBoot('results', () => import('./js/results-explorer.js?v=2').then(m => m.initResultsExplorer()));
+
+    // Copy BibTeX button
+    const copyBtn = document.getElementById('copy-bib');
+    copyBtn.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(document.getElementById('bib-text').textContent);
+      copyBtn.textContent = 'Copied!';
+      setTimeout(() => { copyBtn.textContent = 'Copy BibTeX'; }, 1800);
+    });
+  </script>
+</body>
+</html>
